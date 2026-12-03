@@ -116,19 +116,23 @@ await check("shutdown twice: no error", async () => {
   await start(s, async () => { await s.shutdown(); await s.shutdown(); });
 });
 
-// Direct file writes into the vault are logged, never blocked (shadow mode). Reads and writes
-// elsewhere are ignored. The vault is $OBSIDIAN_VAULT_PATH; a symlink into it still counts.
+// Direct file writes into the vault are blocked, with a reason naming the tools to use, and
+// logged. Reads and writes elsewhere pass. The vault is $OBSIDIAN_VAULT_PATH; a symlink into it
+// still counts.
 const vault = process.env.OBSIDIAN_VAULT_PATH;
 const writesLog = join(homedir(), ".pi", "agent", "vault-writes.jsonl");
 const writes = () => (existsSync(writesLog) ? readFileSync(writesLog, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 
-await check("direct writes into the vault are logged, not blocked", async () => {
+await check("direct writes into the vault are blocked and logged", async () => {
   const s = load();
   s.ctx.cwd = process.env.OUTSIDE;
   s.ctx.sessionManager = { getSessionId: () => "s9" };
   const call = (toolName, input) => s.fire("tool_call", { toolName, input });
-  assert.equal(await call("write", { path: join(vault, "working/x/a.md"), content: "x" }), undefined);
-  assert.equal(await call("edit", { path: join(process.env.LINK, "b.md") }), undefined);
+  const w = await call("write", { path: join(vault, "working/x/a.md"), content: "x" });
+  assert.equal(w?.block, true);
+  assert.match(w.reason, /obsidian_deliver/);
+  assert.match(w.reason, /obsidian_replace_section/);
+  assert.equal((await call("edit", { path: join(process.env.LINK, "b.md") }))?.block, true);
   assert.equal(await call("write", { path: "notes.md", content: "x" }), undefined);
   assert.equal(await call("read", { path: join(vault, "c.md") }), undefined);
   assert.equal(await call("write", { path: join(vault, "../vault-sibling/d.md") }), undefined);

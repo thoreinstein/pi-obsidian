@@ -81,8 +81,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Vault notes are written through the obsidian-mcp server, which validates frontmatter, keeps
-  // engram/ read-only and reindexes the note. A direct file write skips all of that. For now each
-  // one is logged to vault-writes.jsonl, not blocked, so the count can be checked first.
+  // engram/ read-only and reindexes the note. A direct file write skips all of that, so it is
+  // blocked (pi sessions held 120 of them by 2026-12-03) and logged to vault-writes.jsonl.
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "write" && event.toolName !== "edit") return;
     const root = vaultRoot();
@@ -98,6 +98,13 @@ export default function (pi: ExtensionAPI) {
         tool: event.toolName,
         path: rel,
       }) + "\n");
-    } catch { /* measurement only */ }
+    } catch { /* the block below stands either way */ }
+    return {
+      block: true,
+      reason: `Blocked by pi-obsidian: ${rel} is in the Obsidian vault, and vault notes are only written through `
+        + "the obsidian-mcp server. Use obsidian_deliver for a new plan, report or research note; to change a note, "
+        + "use obsidian_replace_section, obsidian_replace_in_note, obsidian_insert_at_heading, obsidian_append_note "
+        + "or obsidian_update_frontmatter.",
+    };
   });
 }
