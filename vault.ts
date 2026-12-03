@@ -15,12 +15,15 @@ export function vaultRoot(): string | null {
   }
 }
 
-/** Real path of p, resolving symlinks through its nearest existing ancestor. */
+/**
+ * Real path of p, resolving symlinks through its nearest existing ancestor. The native realpath
+ * returns the on-disk case on macOS, so another spelling of an existing folder resolves the same.
+ */
 function realish(p: string): string {
   let existing = p, rest: string[] = [];
   for (;;) {
     try {
-      return join(realpathSync(existing), ...rest);
+      return join(realpathSync.native(existing), ...rest);
     } catch {
       if (dirname(existing) === existing) return p;
       rest = [basename(existing), ...rest];
@@ -29,11 +32,15 @@ function realish(p: string): string {
   }
 }
 
+// macOS and Windows volumes are case-insensitive by default: compare without case there too, for
+// the part of a path that does not exist yet.
+const fold = (s: string) => (process.platform === "darwin" || process.platform === "win32" ? s.toLowerCase() : s);
+
 /** Vault-relative path of p (resolved against cwd) when it lands inside the vault, else null. */
 export function vaultPathOf(p: string, cwd: string, root: string): string | null {
   const real = realish(resolve(cwd, p));
   const realRoot = realish(resolve(root));
-  return real.startsWith(realRoot + sep) ? real.slice(realRoot.length + 1).split(sep).join("/") : null;
+  return fold(real).startsWith(fold(realRoot) + sep) ? real.slice(realRoot.length + 1).split(sep).join("/") : null;
 }
 
 /** Note types obsidian_deliver writes. Each is a type in the vault's type vocabulary. */

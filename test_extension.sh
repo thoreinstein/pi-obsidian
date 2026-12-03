@@ -31,7 +31,7 @@ HOME="$tmp/home" OBSIDIAN_VAULT_PATH="$tmp/vault" OUTSIDE="$tmp/outside" LINK="$
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { mock } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -133,12 +133,16 @@ await check("direct writes into the vault are blocked and logged", async () => {
   assert.match(w.reason, /obsidian_deliver/);
   assert.match(w.reason, /obsidian_replace_section/);
   assert.equal((await call("edit", { path: join(process.env.LINK, "b.md") }))?.block, true);
+  // a case-insensitive volume (macOS default) reaches the same folder through another spelling
+  const upper = join(dirname(vault), basename(vault).toUpperCase());
+  if (existsSync(upper)) assert.equal((await call("write", { path: join(upper, "SUB", "e.md"), content: "x" }))?.block, true, "case variant");
   assert.equal(await call("write", { path: "notes.md", content: "x" }), undefined);
   assert.equal(await call("read", { path: join(vault, "c.md") }), undefined);
   assert.equal(await call("write", { path: join(vault, "../vault-sibling/d.md") }), undefined);
   assert.deepEqual(writes().map((w) => [w.session_id, w.tool, w.path]), [
     ["s9", "write", "working/x/a.md"],
     ["s9", "edit", "sub/b.md"],
+    ...(existsSync(upper) ? [["s9", "write", "sub/e.md"]] : []),
   ]);
 });
 
