@@ -19,13 +19,16 @@
   ],
   "files": [
     "extension.ts",
+    "deliver-extension.ts",
+    "vault.ts",
     "agents",
     "README.md",
     "LICENSE"
   ],
   "pi": {
     "extensions": [
-      "./extension.ts"
+      "./extension.ts",
+      "./deliver-extension.ts"
     ],
     "subagents": {
       "agents": [

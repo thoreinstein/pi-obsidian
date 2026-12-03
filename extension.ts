@@ -2,24 +2,17 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { execFile } from "node:child_process";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+
+import { vaultPathOf, vaultRoot } from "./vault.ts";
 
 const run = promisify(execFile);
 
-const REINDEX_TOOLS = new Set([
-  "obsidian_create_note",
-  "obsidian_append_note",
-  "obsidian_update_frontmatter",
-  "obsidian_append_daily_log",
-  "obsidian_replace_section",
-  "obsidian_insert_at_heading",
-  "obsidian_replace_in_note",
-  "obsidian_move_note",
-]);
-
 const SESSION_START_INDEX_DELAY_MS = 30_000;
+const WRITES_LOG = join(homedir(), ".pi", "agent", "vault-writes.jsonl");
 
 function serverRoot(): string {
   return (
@@ -63,45 +56,48 @@ function formatHookLine(out: string | null): string | undefined {
 }
 
 export default function (pi: ExtensionAPI) {
+  // Pi tears this instance down on reload and session replacement, and its
+  // ctx then throws on use. Work still pending at that point must not touch it.
+  let alive = true;
+  let startupTimer: ReturnType<typeof setTimeout> | undefined;
+
+  pi.on("session_shutdown", () => {
+    alive = false;
+    clearTimeout(startupTimer);
+  });
+
   // SessionStart: report vault status, run incremental reindex for
   // edits made outside MCP tools. Delayed and niced so a large reindex
-  // doesn't starve the session while it starts up.
+  // doesn't starve the session while it starts up. A reindex already
+  // running at shutdown finishes; only its notification is dropped.
   pi.on("session_start", (_event, ctx) => {
-    setTimeout(() => {
+    startupTimer = setTimeout(() => {
       void mcp("obsidian_rag_index", [], true).then((out) => {
         const line = formatHookLine(out);
-        if (line && ctx.hasUI) ctx.ui.notify(line, "info");
+        if (alive && line && ctx.hasUI) ctx.ui.notify(line, "info");
       });
-    }, SESSION_START_INDEX_DELAY_MS).unref();
+    }, SESSION_START_INDEX_DELAY_MS);
+    startupTimer.unref();
   });
 
-  // PreToolUse: validate frontmatter against the vault schema before
-  // creating a note. Blocking result: { block: true, reason }.
-  pi.on("tool_call", async (event) => {
-    if (event.toolName !== "obsidian_create_note") return;
-    const reason = await mcp("validate_frontmatter");
-    if (reason && reason.includes("Blocked:")) {
-      return { block: true, reason: reason.trim() };
-    }
-  });
-
-  // PostToolUse: re-index the note that was just modified.
-  pi.on("tool_result", async (event, ctx) => {
-    if (!REINDEX_TOOLS.has(event.toolName)) return;
-    const input = event.input ?? {};
-    if (!input.file_path) return;
-    const out = await mcp("obsidian_rag_index", [
-      "--hook",
-      JSON.stringify({
-        tool_input: {
-          file_path: input.file_path,
-          vault_path: input.vault_path,
-        },
-      }),
-    ]);
-    const line = formatHookLine(out);
-    if (line && ctx.hasUI) {
-      ctx.ui.notify(line, "info");
-    }
+  // Vault notes are written through the obsidian-mcp server, which validates frontmatter, keeps
+  // engram/ read-only and reindexes the note. A direct file write skips all of that. For now each
+  // one is logged to vault-writes.jsonl, not blocked, so the count can be checked first.
+  pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName !== "write" && event.toolName !== "edit") return;
+    const root = vaultRoot();
+    const target = event.input?.path ?? event.input?.file_path;
+    if (!root || typeof target !== "string") return;
+    const rel = vaultPathOf(target, ctx.cwd ?? process.cwd(), root);
+    if (rel === null) return;
+    try {
+      mkdirSync(dirname(WRITES_LOG), { recursive: true });
+      appendFileSync(WRITES_LOG, JSON.stringify({
+        timestamp: new Date().toISOString(),
+        session_id: ctx.sessionManager?.getSessionId?.() ?? null,
+        tool: event.toolName,
+        path: rel,
+      }) + "\n");
+    } catch { /* measurement only */ }
   });
 }

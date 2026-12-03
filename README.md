@@ -5,7 +5,9 @@ Pi extension packaging for the [obsidian-mcp](https://github.com/thoreinstein/ob
 ## What it ships
 
 - **2 agents** (pi-subagents): `librarian` (vault organization) and `vault-researcher` (deep RAG research)
-- **Extension hooks** — session-start incremental reindex, post-mutation reindex of the touched note, frontmatter validation before `obsidian_create_note`
+- **Extension hooks** — session-start incremental reindex (catches edits made outside the server; the server reindexes its own writes and validates their frontmatter), and a log of direct `write`/`edit` calls into the vault at `~/.pi/agent/vault-writes.jsonl` (logged, not blocked)
+- **`obsidian_deliver` tool** — saves a plan, research, summary, review, spec or discovery note to `working/<project>/<title-slug>-<date>.md` through the server, indexes it, reads it back and returns its `obsidian://` link. Never overwrites a note.
+- **Tests** — `./test_extension.sh` (node ≥ 22.18; uses a fake server, never your vault)
 
 ## Prerequisites
 
